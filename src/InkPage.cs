@@ -85,5 +85,21 @@ namespace ZhiMo
             lines.Clear();
             Notify();
         }
+
+        internal void RefreshRecognition()
+        {
+            if (Drawing) return;
+            Notify();
+            if (Count != 0) Lifted?.Invoke();
+        }
+
+        internal void Restore(Point[][] snapshot)
+        {
+            if (Drawing) return;
+            waitForLift = false;
+            lines.Clear();
+            foreach (var line in snapshot) lines.Add(new List<Point>(line));
+            RefreshRecognition();
+        }
     }
 }

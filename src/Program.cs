@@ -7,8 +7,8 @@ using System.Windows;
 [assembly: AssemblyTitle("指墨 · 触控板手写")]
 [assembly: AssemblyProduct("指墨")]
 [assembly: AssemblyDescription("用 Windows 中文手写识别器在触控板上写字")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 [assembly: InternalsVisibleTo("ZhiMo.Tests")]
 
 namespace ZhiMo

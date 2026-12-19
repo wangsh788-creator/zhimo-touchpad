@@ -24,10 +24,11 @@ namespace ZhiMo
         private static readonly Brush Sheet = ColorOf("#FFFDF8"), Dot = ColorOf("#162F2D"),
             Tip = ColorOf("#BB4934");
         private static readonly Pen Edge = PenOf("#D9D9CE", 1), Grid = PenOf("#EAD6C9", 1, true),
-            Accent = PenOf("#D49A82", 1.3), Ink = PenOf("#162F2D", 4.7);
+            Accent = PenOf("#D49A82", 1.3), Ink = PenOf("#162F2D", 4.7), PhraseInk = PenOf("#162F2D", 3.65);
         internal InkPage Page { get; set; }
         internal double Aspect { get; set; } = 12.0 / 7;
         internal bool ShowGrid { get; set; } = true;
+        internal bool WholeLine { get; set; } = true;
 
         private Rect Area
         {
@@ -51,7 +52,25 @@ namespace ZhiMo
             if (ActualWidth < 5 || ActualHeight < 5) return;
             dc.DrawRoundedRectangle(Sheet, Edge, new Rect(.5, .5, ActualWidth-1, ActualHeight-1), 12, 12);
             var area = Area;
-            if (ShowGrid)
+            if (ShowGrid && WholeLine)
+            {
+                // Three visual guides only. The paper is one continuous input surface.
+                double step = area.Width / 3.0;
+                double half = Math.Min(area.Height * .39, step * .443);
+                var y = ActualHeight / 2;
+                for (int i = 0; i < 3; i++)
+                {
+                    double x = area.Left + (i + .5) * step;
+                    dc.DrawRectangle(null, Grid, new Rect(x - half, y - half, half * 2, half * 2));
+                    dc.DrawLine(Grid, new Point(x, y-half), new Point(x, y+half));
+                    dc.DrawLine(Grid, new Point(x-half, y), new Point(x+half, y));
+                    dc.DrawLine(Accent, new Point(x-half,y-half), new Point(x-half+8,y-half));
+                    dc.DrawLine(Accent, new Point(x-half,y-half), new Point(x-half,y-half+8));
+                    dc.DrawLine(Accent, new Point(x+half,y+half), new Point(x+half-8,y+half));
+                    dc.DrawLine(Accent, new Point(x+half,y+half), new Point(x+half,y+half-8));
+                }
+            }
+            else if (ShowGrid)
             {
                 var cx = ActualWidth/2; var cy = ActualHeight/2;
                 var s = Math.Min(area.Width, area.Height) * .4375;
@@ -90,7 +109,7 @@ namespace ZhiMo
                     ctx.LineTo(map(line[line.Count - 1]), true, true);
                 }
                 geometry.Freeze();
-                dc.DrawGeometry(null, Ink, geometry);
+                dc.DrawGeometry(null, WholeLine ? PhraseInk : Ink, geometry);
             }
             if (Page.Drawing)
             {

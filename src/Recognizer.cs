@@ -15,7 +15,9 @@ namespace ZhiMo
     {
         private readonly Recognizers engines;
         private readonly RecognizerContext context;
+        private readonly RecognizerContext lineContext;
         private readonly RecognizerGuide guide;
+        private readonly RecognizerGuide lineGuide;
         internal string Name { get; }
 
         internal WindowsInk()
@@ -35,11 +37,23 @@ namespace ZhiMo
             };
             context.Guide = guide;
             context.RecognitionFlags = RecognitionModes.DisablePersonalization;
+            // One row without fixed columns lets Windows choose the character
+            // boundaries, phrase candidates and their ordering.
+            lineContext = engine.CreateRecognizerContext();
+            lineGuide = new RecognizerGuide
+            {
+                WritingBox = new Rect(0, 0, 12000, 3000),
+                DrawnBox = new Rect(150, 150, 11700, 2700),
+                Rows = 1, Columns = 0
+            };
+            lineContext.Guide = lineGuide;
+            lineContext.RecognitionFlags = RecognitionModes.DisablePersonalization | RecognitionModes.LineMode;
         }
 
-        internal string[] Read(Point[][] lines, double aspect)
+        internal string[] Read(Point[][] lines, double aspect, bool wholeLine = false)
         {
             if (lines == null || lines.Length == 0) return Array.Empty<string>();
+            var recognizer = wholeLine ? lineContext : context;
             // Uniform scaling keeps the character shape. Windows Ink expects 0.01 mm units.
             double x0 = 1, y0 = 1, x1 = 0, y1 = 0;
             foreach (var line in lines)
@@ -48,7 +62,9 @@ namespace ZhiMo
                 x0 = Math.Min(x0, p.X); y0 = Math.Min(y0, p.Y);
                 x1 = Math.Max(x1, p.X); y1 = Math.Max(y1, p.Y);
             }
-            double size = Math.Max(0.24, Math.Max((x1 - x0) * aspect, y1 - y0));
+            double width = (x1 - x0) * aspect;
+            double size = Math.Max(0.24, Math.Max(wholeLine ? width / 4.8 : width, y1 - y0));
+            int center = wholeLine ? 6000 : 1500;
             double scale = 2280 / size;
             double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
             using (var ink = new Ink())
@@ -56,32 +72,78 @@ namespace ZhiMo
                 foreach (var line in lines)
                 {
                     if (line.Length == 0) continue;
-                    var packets = line.Select(p => new Packet(
-                        (int)Math.Round(1500 + (p.X - cx) * aspect * scale),
-                        (int)Math.Round(1500 + (p.Y - cy) * scale))).ToArray();
-                    // The tablet API requires at least two packets for a single tap.
-                    if (packets.Length == 1)
-                        packets = new[] { packets[0], new Packet(packets[0].X + 22, packets[0].Y + 22) };
-                    ink.CreateStroke(packets);
+                    ink.CreateStroke(StrokePackets(line, center, cx, cy, aspect, scale));
                 }
                 try
                 {
-                    context.Strokes = ink.Strokes;
-                    context.EndInkInput();
-                    var result = context.Recognize(out RecognitionStatus status);
+                    recognizer.Strokes = ink.Strokes;
+                    recognizer.EndInkInput();
+                    var result = recognizer.Recognize(out RecognitionStatus status);
                     if (result == null || status != RecognitionStatus.NoError) return Array.Empty<string>();
                     var choices = result.GetAlternatesFromSelection(0, -1, 24)
                         .Cast<RecognitionAlternate>().Select(a => a.ToString())
                         .Where(s => !string.IsNullOrWhiteSpace(s) && !s.Any(char.IsControl)).ToArray();
                     return choices;
                 }
-                finally { context.Strokes = null; }
+                finally { recognizer.Strokes = null; }
             }
+        }
+
+        // Mouse drags can arrive in just two packets or dozens, depending on
+        // message coalescing. Sample the same polyline at uniform physical distances
+        // so the recognizer sees the same geometry regardless of input speed.
+        internal static Packet[] StrokePackets(Point[] line, int center, double cx, double cy, double aspect, double scale)
+        {
+            // Normalize very small cross-axis movement on long, straight strokes.
+            // Check the complete path, so hooks, arcs and corners are never flattened
+            // just because their endpoints happen to line up. Raw/display ink is unchanged.
+            var start = line[0];
+            var end = line[line.Length - 1];
+            double run = Math.Abs(end.X - start.X) * aspect;
+            double rise = Math.Abs(end.Y - start.Y);
+            bool horizontal = run > .045 && rise < .065 * run &&
+                line.Max(p => p.Y) - line.Min(p => p.Y) < .065 * run;
+            bool vertical = rise > .045 && run < .065 * rise &&
+                (line.Max(p => p.X) - line.Min(p => p.X)) * aspect < .065 * rise;
+            if (horizontal || vertical)
+            {
+                double midX = (start.X + end.X) / 2, midY = (start.Y + end.Y) / 2;
+                line = line.Select(p => new Point(vertical ? midX : p.X, horizontal ? midY : p.Y)).ToArray();
+            }
+            var lengths = new double[line.Length];
+            for (int i = 1; i < line.Length; i++)
+            {
+                double dx = (line[i].X - line[i-1].X)*aspect, dy = line[i].Y - line[i-1].Y;
+                lengths[i] = lengths[i-1] + Math.Sqrt(dx*dx + dy*dy) * scale;
+            }
+            Packet Map(Point p) => new Packet(
+                (int)Math.Round(center + (p.X - cx) * aspect * scale),
+                (int)Math.Round(1500 + (p.Y - cy) * scale));
+            double distance = lengths[line.Length - 1];
+            var first = Map(line[0]);
+            // Microsoft.Ink requires at least two packets, including for a dot.
+            if (distance < 1) return new[] { first, new Packet(first.X + 22, first.Y + 22) };
+            int intervals = Math.Max(1, Math.Min(512, (int)Math.Ceiling(distance / 80.0)));
+            var packets = new Packet[intervals + 1];
+            packets[0] = first;
+            int segment = 1;
+            for (int i = 1; i < intervals; i++)
+            {
+                double at = distance * i / intervals;
+                while (segment < lengths.Length - 1 && lengths[segment] < at) segment++;
+                double span = lengths[segment] - lengths[segment - 1];
+                double t = span <= 0 ? 1 : (at - lengths[segment - 1]) / span;
+                var a = line[segment - 1];
+                packets[i] = Map(a + (line[segment] - a)*t);
+            }
+            packets[intervals] = Map(line[line.Length - 1]);
+            return packets;
         }
 
         public void Dispose()
         {
             context.Dispose();
+            lineContext.Dispose();
             (engines as IDisposable)?.Dispose();
         }
     }
@@ -98,6 +160,7 @@ namespace ZhiMo
         private Point[][] pending;
         private int version;
         private double ratio;
+        private bool readLine;
 
         internal RecognitionWorker(Dispatcher dispatcher, Action<string> onReady,
             Action<int, string[], string> onResult)
@@ -108,12 +171,12 @@ namespace ZhiMo
             thread.Start();
         }
 
-        internal void Request(int revision, Point[][] lines, double aspect)
+        internal void Request(int revision, Point[][] lines, double aspect, bool wholeLine)
         {
             lock (gate)
             {
                 if (stop) return;
-                version = revision; pending = lines; ratio = aspect;
+                version = revision; pending = lines; ratio = aspect; readLine = wholeLine;
                 wake.Set();
             }
         }
@@ -137,15 +200,16 @@ namespace ZhiMo
                         int revision;
                         Point[][] lines;
                         double aspect;
+                        bool wholeLine;
                         lock (gate)
                         {
                             if (stop) break;
-                            revision = version; lines = pending; aspect = ratio; pending = null;
+                            revision = version; lines = pending; aspect = ratio; wholeLine = readLine; pending = null;
                         }
                         if (lines == null) continue;
                         try
                         {
-                            var words = ink.Read(lines, aspect);
+                            var words = ink.Read(lines, aspect, wholeLine);
                             Post(() => result(revision, words, null));
                         }
                         catch (Exception)

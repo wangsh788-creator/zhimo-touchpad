@@ -15,7 +15,7 @@ namespace ZhiMo
 {
     internal partial class MainWindow : Window
     {
-        private const int PerPage = 6;
+        private const int MaxChoices = 6, ConfirmCommand = 6, CopyCommand = 7;
         private readonly InkPage page = new InkPage();
         private readonly StrokeCursor cursor;
         private readonly RecognitionWorker recognition;
@@ -39,7 +39,7 @@ namespace ZhiMo
         private string message;
         private Desktop.Position startPointer;
         private bool restorePointer;
-        private readonly Button[] choices = new Button[PerPage];
+        private readonly Button[] choices = new Button[MaxChoices];
 
         internal MainWindow(bool test = false)
         {
@@ -53,6 +53,7 @@ namespace ZhiMo
             RefreshPads();
             page.Changed += OnPageChanged;
             page.Lifted += OnLift;
+            advance.Tick += AdvanceTick;
             debounce.Interval = TimeSpan.FromMilliseconds(80);
             debounce.Tick += (_, __) => Recognize();
             idle.Interval = TimeSpan.FromSeconds(45);
@@ -207,6 +208,7 @@ namespace ZhiMo
             target = destination; wasPractice = practice;
             writing = true;
             message = null;
+            previousInk = null;
             buffer = "";
             page.Clear();
             Home.Visibility = Visibility.Collapsed;
@@ -263,6 +265,7 @@ namespace ZhiMo
 
         internal void StopInput()
         {
+            StopCountdown();
             armWhenActive = false;
             cursor.Release();
             idle.Stop();
@@ -329,7 +332,7 @@ namespace ZhiMo
 
         private void CreateButtons()
         {
-            for (int i = 0; i < PerPage; i++)
+            for (int i = 0; i < MaxChoices; i++)
             {
                 int index = i;
                 var b = new Button {
@@ -347,6 +350,7 @@ namespace ZhiMo
         {
             if (!writing) return;
             bool copy = target == null;
+            ShowWritingMode();
             TitleText.Text = copy ? (wasPractice ? "试写 · 本机识别" : "复制模式") : "写入 " + target.App;
             TitleText.ToolTip = TitleText.Text;
             BufferText.Text = buffer;
@@ -356,32 +360,43 @@ namespace ZhiMo
             Mode.Content = direct ? "触控板  ·  Tab 切鼠标" : "鼠标  ·  Tab 切直写";
             StrokeCount.Text = page.Count == 0 ? "" : page.Count + " 笔";
             Send.Content = copy ? "复制  ↵" : "写入  ↵";
-            Send.ToolTip = copy ? "复制选好的字和当前页首选字" : "把整行和当前页首选字写回输入框";
+            Send.ToolTip = copy ? "复制草稿和当前页首选" : "把草稿和当前页首选写回输入框";
             Send.IsEnabled = !sending && (options.Length != 0 || (buffer.Length != 0 && page.Count == 0) || pending);
-            Undo.IsEnabled = Erase.IsEnabled = page.Count > 0;
+            Undo.IsEnabled = page.Count > 0 || previousInk != null;
+            Undo.ToolTip = page.Count == 0 && previousInk != null ? "恢复刚才自动选取的笔迹（退格）" : "撤销一笔（退格）";
+            Erase.IsEnabled = page.Count > 0;
             bool show = options.Length > 0 && !page.Drawing;
             Hint.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
             CandidateStrip.Visibility = show ? Visibility.Visible : Visibility.Hidden;
             if (!show)
             {
                 Hint.Text = checkedInk && engine == null ? "未找到 Windows 简体中文手写识别器" :
-                    page.Drawing ? "抬手换笔，写完一个字再选字" :
+                    page.Drawing ? (Board.WholeLine ? "抬手换笔，字与字之间留一点空" : "抬手换笔，写完一个字再选字") :
                     pending ? "正在识别…" : page.Count > 0 ? "没有识别结果，试试补一笔或重写" :
+                    previousInk != null ? "已暂存首选，可以接着写。退格可恢复上次笔迹" :
+                    Board.WholeLine ? (direct ? "单指从左到右连写两三个字，不用按下" : "按住左键拖写，从左到右写两三个字") :
                     direct ? "单指在触控板上轻写，不用按下" : "在上方按住鼠标左键拖写";
             }
             else
             {
-                for (int i = 0; i < PerPage; i++)
+                Candidates.Columns = pageSize;
+                for (int i = 0; i < MaxChoices; i++)
                 {
                     var b = choices[i];
-                    if (offset + i >= options.Length) { b.Visibility = Visibility.Hidden; continue; }
+                    if (i >= pageSize || offset + i >= options.Length)
+                    {
+                        b.Visibility = i >= pageSize ? Visibility.Collapsed : Visibility.Hidden;
+                        b.Content = null; b.ToolTip = null;
+                        System.Windows.Automation.AutomationProperties.SetName(b, "");
+                        continue;
+                    }
                     string word = options[offset+i];
                     b.Visibility = Visibility.Visible;
                     var panel = new Grid();
                     panel.Children.Add(new TextBlock { Text = (i+1).ToString(), FontSize = 10,
                         FontFamily = new FontFamily("Segoe UI"), Foreground = (Brush)FindResource("Mute"),
                         Margin = new Thickness(0,0,29,24), HorizontalAlignment = HorizontalAlignment.Left });
-                    panel.Children.Add(new Viewbox { Height = 31, MaxWidth = 37, Margin = new Thickness(6,3,0,0),
+                    panel.Children.Add(new Viewbox { Height = 31, MaxWidth = 370.0/pageSize - 24, Margin = new Thickness(7,3,0,0),
                         Child = new TextBlock { Text = word, FontSize = 25, FontFamily = new FontFamily("Microsoft YaHei UI, SimSun-ExtB") }
                     });
                     b.Content = panel;
@@ -389,11 +404,13 @@ namespace ZhiMo
                     System.Windows.Automation.AutomationProperties.SetName(b, (i+1) + " " + word);
                 }
                 Previous.IsEnabled = offset != 0;
-                Next.IsEnabled = offset + PerPage < options.Length;
+                Next.IsEnabled = offset + pageSize < options.Length;
             }
             Footer.Foreground = (Brush)FindResource(message == null ? "Mute" : "Seal");
-            Footer.Text = message ?? (show ? "1–6 选字    空格选首字    ← → 翻页    回车" + (copy ? "复制" : "写入") :
-                "数字选字可连写    退格撤销    回车" + (copy ? "复制" : "写入") + "    Esc 取消");
+            int visibleCount = Math.Min(pageSize, options.Length-offset);
+            string digits = visibleCount == 1 ? "1" : "1–" + visibleCount;
+            Footer.Text = message ?? (show ? digits + " 选择    空格选首项    ← → 翻页    回车" + (copy ? "复制" : "写入") :
+                "数字选择    退格撤销    回车" + (copy ? "复制" : "写入") + "    Esc 取消");
         }
 
         private void Notice(string text)
@@ -406,6 +423,8 @@ namespace ZhiMo
         {
             Board.InvalidateVisual();
             if (page.Drawing && page.Lines[page.Count-1].Count > 1) return;
+            StopCountdown();
+            allowAdvance = page.Drawing;
             debounce.Stop();
             queued = -1; offset = 0; pending = false; message = null;
             options = Array.Empty<string>();
@@ -425,7 +444,7 @@ namespace ZhiMo
         {
             debounce.Stop();
             if (!writing || page.Drawing || page.Count == 0 || cleaned) return;
-            recognition.Request(page.Revision, page.Snapshot(), Board.Aspect);
+            recognition.Request(page.Revision, page.Snapshot(), Board.Aspect, Board.WholeLine);
         }
 
         private void OnCandidates(int revision, string[] words, string error)
@@ -433,6 +452,7 @@ namespace ZhiMo
             if (cleaned || !writing || revision != page.Revision || page.Drawing) return;
             pending = false;
             options = words;
+            pageSize = VisibleChoices(words);
             offset = 0;
             int command = queued;
             queued = -1;
@@ -440,10 +460,11 @@ namespace ZhiMo
             RenderWriter();
             if (command >= 0 && IsActive && words.Length != 0)
             {
-                if (command == PerPage) Deliver();
-                else if (command == PerPage+1) CopyText();
+                if (command == ConfirmCommand) Deliver();
+                else if (command == CopyCommand) CopyText();
                 else Pick(command);
             }
+            else StartCountdown();
         }
 
         private bool Defer(int action)
@@ -456,15 +477,17 @@ namespace ZhiMo
 
         internal void Pick(int index)
         {
-            if (sending || !writing || page.Drawing || index < 0 || index >= PerPage || Defer(index)) return;
-            if (offset + index >= options.Length) return;
+            if (sending || !writing || page.Drawing || index < 0 || index >= MaxChoices || Defer(index)) return;
+            if (index >= pageSize || offset + index >= options.Length) return;
+            previousInk = null;
             buffer += options[offset + index];
             page.Clear();
         }
 
         private void ScrollPage(int direction)
         {
-            int next = offset + direction * PerPage;
+            StopCountdown();
+            int next = offset + direction * pageSize;
             if (next < 0 || next >= options.Length) return;
             offset = next;
             Notice(null);
@@ -472,12 +495,16 @@ namespace ZhiMo
 
         private void Backspace()
         {
-            if (page.Count != 0) page.Undo(); else RemoveLetter(null,null);
+            if (page.Count != 0) page.Undo();
+            else if (previousInk != null) RestoreAutoPick();
+            else RemoveLetter(null,null);
         }
 
         private void RemoveLetter(object sender, RoutedEventArgs e)
         {
             if (buffer.Length == 0) return;
+            previousInk = null;
+            StopCountdown();
             var starts = StringInfo.ParseCombiningCharacters(buffer);
             buffer = buffer.Substring(0, starts[starts.Length-1]);
             Notice(null);
@@ -491,12 +518,13 @@ namespace ZhiMo
 
         private void CopyText()
         {
-            if (sending || Defer(PerPage + 1)) return;
+            if (sending || Defer(CopyCommand)) return;
             string text = PreparedText();
             if (string.IsNullOrEmpty(text)) return;
             try
             {
                 Clipboard.SetText(text);
+                previousInk = null;
                 buffer = text; page.Clear();
                 Notice("已复制，可继续写或按 Esc 收起。");
             }
@@ -505,7 +533,7 @@ namespace ZhiMo
 
         internal async void Deliver()
         {
-            if (!writing || sending || !IsActive || Defer(PerPage)) return;
+            if (!writing || sending || !IsActive || Defer(ConfirmCommand)) return;
             if (target == null) { CopyText(); return; }
             string text = PreparedText();
             if (string.IsNullOrEmpty(text)) return;
@@ -542,6 +570,7 @@ namespace ZhiMo
                 else
                 {
                     target = null; wasPractice = false;
+                    previousInk = null;
                     buffer = text; page.Clear();
                     if (Desktop.GetForegroundWindow() == destination.Window) BringForward();
                     Notice(attempted ? "写入受限，请检查原窗口，按 Ctrl+C 手动复制。" :
@@ -558,6 +587,7 @@ namespace ZhiMo
             blockTouch = false; confirmOnRelease = false;
             target = null;
             buffer = "";
+            previousInk = null;
             BufferText.Text = "";
             foreach (var b in choices) { b.Content = null; b.ToolTip = null; }
             page.Clear();
@@ -601,7 +631,11 @@ namespace ZhiMo
             EndContact();
         }
 
-        private void EndMouse(object sender, MouseButtonEventArgs e) => EndMouseLine();
+        private void EndMouse(object sender, MouseButtonEventArgs e)
+        {
+            if (mouseStroke && !direct && !sending) page.Feed(Board.MouseSample(e.GetPosition(Board)));
+            EndMouseLine();
+        }
         private void LostMouse(object sender, MouseEventArgs e) => EndMouseLine();
 
         private void KeyPressed(object sender, KeyEventArgs e)
@@ -626,6 +660,8 @@ namespace ZhiMo
                 case Key.Back: Backspace(); break;
                 case Key.Delete: page.Clear(); break;
                 case Key.Tab: ChangeMode(null,null); break;
+                case Key.F2: SetLayout(!Board.WholeLine); break;
+                case Key.F3: CycleDelay(null,null); break;
                 case Key.G: ChangeGrid(null,null); break;
                 case Key.Left: case Key.PageUp: ScrollPage(-1); break;
                 case Key.Right: case Key.PageDown: ScrollPage(1); break;
@@ -648,7 +684,7 @@ namespace ZhiMo
             if (ReferenceEquals(sender, e.OriginalSource) && e.LeftButton == MouseButtonState.Pressed && !sending)
                 DragMove();
         }
-        private void UndoClick(object sender, RoutedEventArgs e) => page.Undo();
+        private void UndoClick(object sender, RoutedEventArgs e) => Backspace();
         private void ClearClick(object sender, RoutedEventArgs e) => page.Clear();
         private void NextPage(object sender, RoutedEventArgs e) => ScrollPage(1);
         private void PrevPage(object sender, RoutedEventArgs e) => ScrollPage(-1);

@@ -114,8 +114,8 @@
        </Grid>
       </Border>
       <StackPanel Margin="1,16,0,15">
-       <TextBlock Text="用一根手指轻写，抬手换笔，不用按下触控板。" FontSize="13"/>
-       <TextBlock Text="按数字选字，可接着写下一个字。最后按回车写入。" Margin="0,6,0,0" FontSize="13"/>
+       <TextBlock Text="单指从左往右写，字间留点空。抬手换笔，不用按下。" FontSize="13"/>
+       <TextBlock Text="按数字选整词，回车写入。按 F3 可开启停笔续写。" Margin="0,6,0,0" FontSize="13"/>
       </StackPanel>
       <Grid Margin="0,0,0,14">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -135,7 +135,7 @@
        <Border CornerRadius="9" BorderBrush="#D8E1D9" BorderThickness="1" Background="White" Height="43">
         <Grid Margin="12,0,7,0">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="29"/></Grid.ColumnDefinitions>
-         <TextBlock x:Name="BufferHint" Style="{StaticResource Small}" Text="选好的字会出现在这里"/>
+         <TextBlock x:Name="BufferHint" Style="{StaticResource Small}" Text="选好的字词会出现在这里"/>
          <ScrollViewer x:Name="BufferView" VerticalAlignment="Center" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False">
           <TextBlock x:Name="BufferText" FontSize="19" FontWeight="SemiBold" TextWrapping="NoWrap"/>
          </ScrollViewer>
@@ -144,10 +144,26 @@
        </Border>
        <Button x:Name="Send" Grid.Column="2" Style="{StaticResource Action}" Height="43" Click="Confirm" Content="写入  ↵"/>
       </Grid>
+      <Grid Height="32" Margin="0,-1,0,10">
+       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+        <Border Background="#EAF0EB" CornerRadius="9" Padding="2">
+         <StackPanel Orientation="Horizontal">
+          <Button x:Name="PhraseButton" Content="连写" Width="57" Padding="7,2" Click="UsePhrases" ToolTip="从左到右写多个字，一次选择整词（F2）"/>
+          <Button x:Name="SingleButton" Content="单字" Width="57" Padding="7,2" Click="UseSingle" ToolTip="用大米字格写一个字（F2）"/>
+         </StackPanel>
+        </Border>
+        <TextBlock Style="{StaticResource Small}" Text="F2 切换" Margin="9,0,0,0"/>
+       </StackPanel>
+       <Button x:Name="AutoButton" HorizontalAlignment="Right" Click="CycleDelay" Padding="10,3"
+        ToolTip="F3 切换关闭、1.2 秒和 1.8 秒。停笔后把首选暂存在上方，按退格可恢复笔迹。"/>
+      </Grid>
       <Grid Height="248">
        <local:Paper x:Name="Board" ClipToBounds="True" MouseLeftButtonDown="BeginMouse" MouseMove="MoveMouse" MouseLeftButtonUp="EndMouse" LostMouseCapture="LostMouse" AutomationProperties.Name="手写区"/>
        <TextBlock x:Name="StrokeCount" Margin="14,11,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" FontSize="12" Foreground="#89938B" IsHitTestVisible="False"/>
-       <Button x:Name="GridSwitch" Margin="0,7,9,0" HorizontalAlignment="Right" VerticalAlignment="Top" Style="{StaticResource Icon}" Content="&#xE80A;" ToolTip="显示或隐藏米字格（G）" AutomationProperties.Name="切换米字格" Click="ChangeGrid"/>
+       <Button x:Name="GridSwitch" Margin="0,7,9,0" HorizontalAlignment="Right" VerticalAlignment="Top" Style="{StaticResource Icon}" Content="&#xE80A;" ToolTip="显示或隐藏辅助线（G）" AutomationProperties.Name="切换辅助线" Click="ChangeGrid"/>
+       <Border x:Name="Countdown" Height="3" VerticalAlignment="Bottom" Margin="12,0,12,3" Background="#E7EFE9" CornerRadius="1.5" Visibility="Hidden" IsHitTestVisible="False">
+        <Border x:Name="CountdownBar" HorizontalAlignment="Left" Background="#449476" CornerRadius="1.5"/>
+       </Border>
       </Grid>
       <Grid Height="69">
        <Grid x:Name="CandidateStrip">

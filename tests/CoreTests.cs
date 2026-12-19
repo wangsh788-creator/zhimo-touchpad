@@ -79,6 +79,50 @@ internal static class CoreTests
             for (int i = 0; i < 50; i++)
                 if (!ink.Read(page.Snapshot(), pad.Aspect).Contains("中")) throw new Exception("unstable engine");
             Check(true, "50 recognitions with one context, mean " + (sw.ElapsedMilliseconds/50.0).ToString("F1") + " ms");
+            var phrases = new[] { "你好", "中国", "中文", "明天", "三天", "天下", "山水", "大人",
+                "水木", "十月", "日月", "中日", "一二三", "中国人", "王小明", "中国你好" };
+            int trials = 0, top = 0, included = 0;
+            foreach (var phrase in phrases)
+            {
+                int hits = 0;
+                for (int seed = 0; seed <= 4; seed++)
+                {
+                    page.Clear();
+                    replay.WritePhrase(phrase, write, 3, seed);
+                    var words = ink.Read(page.Snapshot(), pad.Aspect, true);
+                    if (seed == 0) Console.WriteLine("  {0} ↦ {1}", phrase, string.Join(" ",words.Take(4)));
+                    if (words.FirstOrDefault() == phrase) top++;
+                    if (words.Contains(phrase)) { included++; hits++; }
+                    trials++;
+                }
+                Check(hits > 0, "whole-line candidates: " + phrase + " (" + hits + "/5 synthetic cases)");
+            }
+            Console.WriteLine("Synthetic phrases: {0} inputs, {1} first choice, {2} present",trials,top,included);
+            page.Clear();
+            replay.WritePhrase("你好",write,2);
+            Check(ink.Read(page.Snapshot(),pad.Aspect,true).Contains("你好"), "two full-width characters");
+            var saved = page.Snapshot();
+            page.Clear(); page.Restore(saved);
+            Check(page.Snapshot().SelectMany(s => s).SequenceEqual(saved.SelectMany(s => s)),
+                "restored stroke coordinates are exact");
+            // Six mildly sloped mouse drags used in the real desktop test. Verify
+            // recognition at several packet rates while retaining the raw slope.
+            var strokes = new[] {
+                new[]{80,291,157,289}, new[]{226,265,273,264}, new[]{207,314,294,312},
+                new[]{351,256,415,254}, new[]{359,289,403,287}, new[]{339,325,425,323}
+            };
+            foreach (int steps in new[]{1, 5, 18, 45})
+            {
+                var lines = strokes.Select(s => Enumerable.Range(0,steps+1).Select(k => new System.Windows.Point(
+                    .5 + (s[0] + (s[2]-s[0])*k/(double)steps - 250)/395,
+                    .5 + (s[1] + (s[3]-s[1])*k/(double)steps - 289)/230)).ToArray()).ToArray();
+                var words = ink.Read(lines,1.7165,true);
+                Check(words.FirstOrDefault()=="一二三" && lines[0][0].Y!=lines[0][steps].Y,
+                    "slightly inclined horizontal strokes, " + steps + " intervals, original geometry retained");
+            }
+            var bend = new[] { new System.Windows.Point(.1,.1), new System.Windows.Point(.5,.6), new System.Windows.Point(.9,.1) };
+            var packets = WindowsInk.StrokePackets(bend,1500,.5,.5,1,2000);
+            Check(packets.Max(p=>p.Y) - packets.Min(p=>p.Y) >= 900, "preserve a corner between aligned endpoints");
         }
     }
 #if CORE

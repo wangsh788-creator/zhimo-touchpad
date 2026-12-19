@@ -63,16 +63,25 @@ internal static class SystemTests
         {
             var edit = new Forms.TextBox { Dock = Forms.DockStyle.Top, Multiline = true };
             form.Controls.Add(edit);
-            edit.TextChanged += (s,e) => File.WriteAllText(path,edit.Text,Encoding.UTF8);
+            // Batch notifications so observing the result cannot block an intermediate
+            // keystroke while the editor is still handling the input stream.
+            var flush = new Forms.Timer { Interval = 65 };
+            flush.Tick += (s,e) =>
+            {
+                try { File.WriteAllText(path,edit.Text,Encoding.UTF8); flush.Stop(); }
+                catch (IOException) { /* the parent process has a short-lived read handle */ }
+            };
+            edit.TextChanged += (s,e) => { flush.Stop(); flush.Start(); };
             edit.KeyDown += (s,e) => { if (e.KeyCode == Forms.Keys.Enter)
                 File.WriteAllText(path+".enter", "Unexpected newline event"); };
             form.Shown += (s,e) => {
                 form.Activate(); edit.Focus();
                 File.WriteAllText(path+".hwnd", form.Handle.ToInt64().ToString());
             };
-            var close = new Forms.Timer { Interval = 14000, Enabled = true };
+            var close = new Forms.Timer { Interval = 24000, Enabled = true };
             close.Tick += (s,e) => form.Close();
             Forms.Application.Run(form);
+            flush.Dispose();
             close.Dispose();
         }
     }
@@ -114,6 +123,23 @@ internal static class SystemTests
                 }, "Unicode text delivery");
                 Check(!main.IsVisible && !File.Exists(path+".enter"), "two characters entered, no Enter forwarded");
                 Check(clipboardBefore == GetClipboardSequenceNumber(), "automatic typing leaves clipboard alone");
+                await Until(() => target.IsCurrent(), "external editor focus restored");
+                main.StartSession(target, false);
+                await Until(() => main.IsActive && main.Mode.Content.ToString().StartsWith("触控板"), "start line input");
+                replay.WritePhrase("你好",main.ProcessPacket);
+                await Until(() => main.CandidateStrip.IsVisible, "two characters together");
+                Check(main.Candidates.Columns == 4 && Candidate(0).Contains("你好"), "two-character layout");
+                Press(Key.F3);
+                await Until(() => main.BufferText.Text == "你好", "auto stage a phrase", 4000);
+                Check(File.ReadAllText(path) == "中日" && main.IsVisible, "timeout writes only to the draft");
+                replay.WritePhrase("中国人",main.ProcessPacket);
+                Press(Key.Enter);
+                await Until(() => {
+                    try { return File.Exists(path) && File.ReadAllText(path) == "中日你好中国人"; }
+                    catch (IOException) { return false; }
+                }, "write two phrases on one explicit Enter");
+                Check(!main.IsVisible && !File.Exists(path + ".enter") && clipboardBefore == GetClipboardSequenceNumber(),
+                    "five more characters, no duplicate text, no Enter, no clipboard writes");
                 main.StartSession(target, false);
                 await Until(() => main.IsActive, "reactivate panel");
                 replay.Write(PadReplay.Zhong, main.ProcessPacket);
@@ -143,6 +169,73 @@ internal static class SystemTests
         }
     }
 
+    private static string Candidate(int i) => ((Button)main.Candidates.Children[i]).ToolTip.ToString();
+
+    private static async Task ExercisePhrases()
+    {
+        Check(main.Board.WholeLine && main.AutoButton.Content.ToString().Contains("关"), "line input is default, timer off");
+        replay.WritePhrase("中国人", main.ProcessPacket);
+        await Until(() => main.CandidateStrip.IsVisible, "three character choices");
+        Check(Candidate(0).Contains("中国人") && main.Candidates.Columns == 3, "three-character layout and first result");
+        Screenshot("phrase");
+        var first = Candidate(0);
+        Press(Key.Right);
+        Check(Candidate(0) != first, "phrase paging");
+        Press(Key.Left);
+        Check(Candidate(0) == first, "restore phrase page");
+        Press(Key.D5);
+        Check(main.BufferText.Text == "" && main.CandidateStrip.IsVisible, "hidden numbers do not select off-page items");
+        var second = Candidate(1);
+        Press(Key.D2);
+        Check(main.BufferText.Text.Length >= 2 && second.Contains(main.BufferText.Text), "select a whole non-first phrase");
+        int length = main.BufferText.Text.Length;
+        for (int i = 0; i < length && main.BufferText.Text.Length != 0; i++) Press(Key.Back);
+        Check(main.BufferText.Text == "", "erase a selected phrase one character at a time");
+        replay.WritePhrase("你好",main.ProcessPacket);
+        await Until(() => main.CandidateStrip.IsVisible, "phrase to change layout");
+        var count = main.Board.Page.Count;
+        Press(Key.F2);
+        Check(!main.Board.WholeLine && main.Board.Page.Count == count, "switch to single character without losing strokes");
+        Press(Key.F2);
+        await Until(() => main.CandidateStrip.IsVisible && Candidate(0).Contains("你好"), "re-recognize whole line");
+        Check(main.Board.WholeLine && main.Board.Page.Count==count, "switch back, no stale candidate");
+        Press(Key.F3);
+        await Until(() => main.Countdown.IsVisible, "start countdown");
+        Check(main.AutoButton.Content.ToString().Contains("1.2"), "first automatic delay");
+        await Until(() => main.BufferText.Text=="你好", "first automatic draft");
+        Check(main.Board.Page.Count==0 && !main.Countdown.IsVisible, "paper ready for more writing");
+        Press(Key.Back);
+        await Until(() => main.CandidateStrip.IsVisible, "restore automatic choice");
+        Check(main.Board.Page.Count == count && !main.Countdown.IsVisible && main.BufferText.Text == "" &&
+            Candidate(0).Contains("你好"), "undo auto restores strokes and suspends the timer");
+        Press(Key.Delete);
+        replay.WritePhrase("王小明",main.ProcessPacket);
+        await Until(() => main.Countdown.IsVisible, "countdown on new writing");
+        Press(Key.Right);
+        Check(!main.Countdown.IsVisible && main.BufferText.Text=="", "paging cancels auto choice");
+        Press(Key.Delete);
+        Press(Key.F3);
+        Check(main.AutoButton.Content.ToString().Contains("1.8"), "second automatic delay");
+        replay.WritePhrase("中国你好",main.ProcessPacket);
+        await Until(() => main.CandidateStrip.IsVisible && main.Countdown.IsVisible, "four character result");
+        Check(Candidate(0).Contains("中国你好"), "line guides do not limit length to three");
+        Screenshot("four");
+        Press(Key.F3);
+        Check(!main.Countdown.IsVisible && main.AutoButton.Content.ToString().Contains("关"), "disable auto");
+        Press(Key.Delete);
+        Press(Key.F2);
+        Press(Key.F3);
+        replay.Write(PadReplay.Zhong,main.ProcessPacket);
+        await Until(() => main.Countdown.IsVisible, "timed single character");
+        await Task.Delay(260);
+        main.ProcessPacket(replay.Pack(replay.Frame(.41,.51)));
+        Check(!main.Countdown.IsVisible && main.Board.Page.Drawing && main.BufferText.Text == "",
+            "new stroke interrupts pending auto-pick");
+        main.ProcessPacket(replay.Pack(replay.Frame(.41,.51,false)));
+        Press(Key.Delete);
+        Press(Key.F3); Press(Key.F3); Press(Key.F2);
+    }
+
     private static async Task RunWindows()
     {
         output = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "screens"));
@@ -153,11 +246,16 @@ internal static class SystemTests
         Desktop.GetClipCursor(out var bounds);
         try
         {
-            main = new MainWindow(true) { ShowInTaskbar = false, Opacity = 0.01 };
+            main = new MainWindow(true) { Title = "指墨 · 窗口集成测试" };
+            main.TitleText.Text = "点击窗口开始测试";
+            main.Practice.IsHitTestVisible = false;
             main.Show();
             hwnd = new WindowInteropHelper(main).Handle;
             main.Activate();
-            await Until(() => main.IsActive && Desktop.GetForegroundWindow()==hwnd, "test surface foreground");
+            await Until(() => main.IsActive && Desktop.GetForegroundWindow()==hwnd, "test surface foreground", 60000);
+            main.TitleText.Text = "触控板手写";
+            main.Practice.IsHitTestVisible = true;
+            main.Opacity = .01;
             await Until(() => main.HomeStatus.Text.Contains("本机运行"), "Chinese recognizer ready");
             Check(main.HomeStatus.Text.Contains("触控板已连接"), "home detects actual device and engine");
             Screenshot("home");
@@ -169,6 +267,7 @@ internal static class SystemTests
             await Task.Delay(190);
             Check(main.Mode.Content.ToString().StartsWith("触控板"), "registered foreground raw input");
             Screenshot("empty");
+            await ExercisePhrases();
             var press = replay.Pack(replay.Frame(.5,.5));
             main.ProcessPacket(press);
             Desktop.GetClipCursor(out var penBounds);
@@ -178,6 +277,7 @@ internal static class SystemTests
             Check(released.Equals(bounds) && main.Mode.Content.ToString().StartsWith("鼠标"), "Tab releases cursor");
             Press(Key.Delete);
             Press(Key.Tab);
+            Press(Key.F2);
             replay.Write(PadReplay.Zhong, main.ProcessPacket);
             await Until(() => main.CandidateStrip.IsVisible, "UI recognition");
             Check(main.StrokeCount.Text == "4 笔", "four separate strokes shown");
@@ -205,6 +305,7 @@ internal static class SystemTests
             await Until(() => !main.Board.Page.Drawing, "recover without lift", 1200);
             Desktop.GetClipCursor(out released);
             Check(released.Equals(bounds) && !main.Board.Page.Drawing, "missing lift recovery");
+            Press(Key.F2);
             main.ProcessPacket(press);
             Press(Key.Escape);
             Desktop.GetClipCursor(out released);
