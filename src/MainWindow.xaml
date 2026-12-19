@@ -85,19 +85,30 @@
         </Viewbox>
        </Border>
        <TextBlock Text="指墨" FontSize="18" FontWeight="Bold" Margin="9,0,0,0" VerticalAlignment="Center"/>
-       <TextBlock x:Name="TitleText" Text="触控板手写" Style="{StaticResource Small}" Margin="11,3,0,0" MaxWidth="185" TextTrimming="CharacterEllipsis"/>
+       <TextBlock x:Name="TitleText" Text="触控板手写" Style="{StaticResource Small}" Margin="11,3,0,0" MaxWidth="164" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+       <Button x:Name="OutputMode" FontSize="12" Padding="9,5" Margin="0,0,5,0" Background="{StaticResource Soft}"
+        Click="ChangeOutput" Visibility="Collapsed" ToolTip="F4 切换直接上屏和草稿模式"/>
        <Button x:Name="HomeButton" Style="{StaticResource Icon}" Content="&#xE80F;" ToolTip="使用说明" AutomationProperties.Name="使用说明" Click="GoHome" Visibility="Collapsed"/>
        <Button x:Name="CloseToTray" Style="{StaticResource Icon}" Content="&#xE8BB;" Click="Minimize" ToolTip="收至托盘，快捷键仍可用" AutomationProperties.Name="关闭窗口并收至托盘"/>
       </StackPanel>
+     </Grid>
+     <Grid x:Name="TargetPrompt" Margin="22,0,22,20" Visibility="Collapsed">
+      <StackPanel VerticalAlignment="Center">
+       <TextBlock Text="点一下要写字的输入框" FontSize="18" FontWeight="SemiBold"/>
+       <TextBlock x:Name="PickHint" Style="{StaticResource Small}" Margin="0,5,0,0"
+        Text="选中后会打开手写板，已有内容不会自动写入。"/>
+      </StackPanel>
+      <Button Content="取消" HorizontalAlignment="Right" VerticalAlignment="Center" BorderThickness="1"
+       Background="White" Padding="16,8" Click="CancelTargetPick"/>
      </Grid>
      <StackPanel x:Name="Home" Margin="22,0,22,0">
       <Border Background="#ECF2EC" CornerRadius="12" Height="167" ClipToBounds="True">
        <Grid Margin="19,0,17,0">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
          <TextBlock Text="用触控板写汉字" FontSize="23" FontWeight="SemiBold"/>
-         <TextBlock Text="先点进输入框，再按快捷键" FontSize="13" Margin="0,8,0,0" Foreground="#4B675E"/>
+         <TextBlock Text="点进输入框，按快捷键开始写" FontSize="13" Margin="0,8,0,0" Foreground="#4B675E"/>
          <StackPanel x:Name="Shortcut" Orientation="Horizontal" Height="33" Margin="0,16,0,0"/>
         </StackPanel>
         <Viewbox Width="144" Height="138" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -114,12 +125,16 @@
       </Border>
       <StackPanel Margin="1,16,0,15">
        <TextBlock Text="单指从左往右写，字间留点空。抬手换笔，不用按下。" FontSize="13"/>
-       <TextBlock Text="按数字选整词，回车写入。按 F3 可开启停笔续写。" Margin="0,6,0,0" FontSize="13"/>
+       <TextBlock x:Name="HomeGuide" Text="停笔 1.2 秒自动写入首选，按数字可立即选字。" Margin="0,6,0,0" FontSize="13"/>
       </StackPanel>
       <Grid Margin="0,0,0,14">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <Button x:Name="Practice" Height="40" BorderThickness="1" Background="White" Content="先试写" Click="TryWriting" FontSize="14"/>
-       <Button Grid.Column="2" Style="{StaticResource Action}" Content="收至托盘" Click="Minimize" ToolTip="收起后，快捷键仍然可用"/>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="112"/><ColumnDefinition Width="112"/></Grid.ColumnDefinitions>
+       <Button x:Name="PickTarget" Style="{StaticResource Action}" Content="点选输入框" Click="BeginTargetPick"
+        ToolTip="点一下其他程序的输入框，开始手写"/>
+       <Button x:Name="Practice" Grid.Column="1" Height="40" Margin="9,0,0,0" BorderThickness="1" Background="White"
+        Content="仅试写" Click="TryWriting" FontSize="14" ToolTip="在指墨中试写，文字不会写入其他软件"/>
+       <Button Grid.Column="2" Height="40" Margin="9,0,0,0" BorderThickness="1" Background="White" FontSize="14"
+        Content="收至托盘" Click="Minimize" ToolTip="收起后，快捷键仍然可用"/>
       </Grid>
       <Grid Margin="2,0,0,11">
        <CheckBox x:Name="RunOnLogin" Content="登录后自动运行" VerticalAlignment="Center" VerticalContentAlignment="Center"
@@ -139,7 +154,14 @@
      <StackPanel x:Name="Writer" Margin="22,0,22,0" Visibility="Collapsed">
       <Grid Margin="0,0,0,12">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="108"/></Grid.ColumnDefinitions>
-       <Border CornerRadius="9" BorderBrush="#D8E1D9" BorderThickness="1" Background="White" Height="43">
+       <Border x:Name="LiveStatus" CornerRadius="9" Background="#ECF2EC" Height="43" Visibility="Collapsed">
+        <DockPanel Margin="13,0" VerticalAlignment="Center">
+         <Ellipse Width="7" Height="7" Fill="#38815F" Margin="0,0,8,0"/>
+         <TextBlock x:Name="LiveLabel" Text="已连接输入框" Style="{StaticResource Small}" Margin="0,0,8,0"/>
+         <TextBlock x:Name="LastWord" VerticalAlignment="Center" FontSize="17" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+       </Border>
+       <Border x:Name="DraftBox" CornerRadius="9" BorderBrush="#D8E1D9" BorderThickness="1" Background="White" Height="43">
         <Grid Margin="12,0,7,0">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="29"/></Grid.ColumnDefinitions>
          <TextBlock x:Name="BufferHint" Style="{StaticResource Small}" Text="选好的字词会出现在这里"/>
@@ -161,8 +183,7 @@
         </Border>
         <TextBlock Style="{StaticResource Small}" Text="F2 切换" Margin="9,0,0,0"/>
        </StackPanel>
-       <Button x:Name="AutoButton" HorizontalAlignment="Right" Click="CycleDelay" Padding="10,3"
-        ToolTip="F3 切换关闭、1.2 秒和 1.8 秒。停笔后把首选暂存在上方，按退格可恢复笔迹。"/>
+       <Button x:Name="AutoButton" HorizontalAlignment="Right" Click="CycleDelay" Padding="10,3"/>
       </Grid>
       <Grid Height="248">
        <local:Paper x:Name="Board" ClipToBounds="True" MouseLeftButtonDown="BeginMouse" MouseMove="MoveMouse" MouseLeftButtonUp="EndMouse" LostMouseCapture="LostMouse" AutomationProperties.Name="手写区"/>
@@ -190,7 +211,7 @@
          <Button x:Name="Undo" Margin="7,0,0,0" ToolTip="撤销一笔（退格）" Click="UndoClick" Content="撤销"/>
          <Button x:Name="Erase" Click="ClearClick" ToolTip="清空当前笔迹（Delete）" Content="重写"/>
         </StackPanel>
-        <Button HorizontalAlignment="Right" Foreground="{StaticResource Mute}" Click="Cancel" Content="取消  Esc" Padding="6,5"/>
+        <Button x:Name="Dismiss" HorizontalAlignment="Right" Foreground="{StaticResource Mute}" Click="Cancel" Content="取消  Esc" Padding="6,5"/>
        </Grid>
       </Border>
       <TextBlock x:Name="Footer" HorizontalAlignment="Center" Style="{StaticResource Small}" Margin="0,0,0,14" TextWrapping="Wrap" TextAlignment="Center"/>

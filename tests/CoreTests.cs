@@ -17,6 +17,7 @@ internal static class CoreTests
 
     internal static void Run()
     {
+        CheckLayoutAndText();
         var devices = PadDevice.Discover();
         Check(devices.Count > 0, "precision touchpad descriptor");
         var pad = devices[0];
@@ -124,6 +125,25 @@ internal static class CoreTests
             var packets = WindowsInk.StrokePackets(bend,1500,.5,.5,1,2000);
             Check(packets.Max(p=>p.Y) - packets.Min(p=>p.Y) >= 900, "preserve a corner between aligned endpoints");
         }
+    }
+    private static void CheckLayoutAndText()
+    {
+        var work = new System.Drawing.Rectangle(-1920, 90, 1920, 1040);
+        var left = MainWindow.Beside(work, 500, 580, new Desktop.Position { X = -1880, Y = 150 }, 24);
+        var right = MainWindow.Beside(work, 500, 580, new Desktop.Position { X = -90, Y = 1090 }, 24);
+        Check(left.X > -1880 && left.Y >= work.Top && left.X + 500 <= work.Right,
+            "paper avoids a left-side caret on a secondary display");
+        Check(right.X + 500 < -90 && right.Y + 580 <= work.Bottom,
+            "paper avoids a bottom-right caret on a secondary display");
+        var narrow = new System.Drawing.Rectangle(0, 0, 680, 1000);
+        var above = MainWindow.Beside(narrow, 500, 580, new Desktop.Position { X = 340, Y = 920 }, 24);
+        var below = MainWindow.Beside(narrow, 500, 580, new Desktop.Position { X = 340, Y = 120 }, 24);
+        Check(above.Y + 580 < 920 && below.Y > 120, "portrait display puts paper above or below caret");
+        var text = "中日你好𠀀";
+        var events = Desktop.MakeKeys(text);
+        Check(events.Length == text.Length * 2 && events.Select((e,i) => e.Type == 1 && e.Scan == text[i/2] &&
+            e.Flags == (i%2 == 0 ? 4 : 6) && !char.IsControl((char)e.Scan)).All(ok => ok),
+            "Unicode payload has only paired text events, including surrogate pairs");
     }
 #if CORE
     [STAThread] private static int Main()

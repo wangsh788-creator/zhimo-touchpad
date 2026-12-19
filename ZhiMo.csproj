@@ -35,5 +35,16 @@
     <Page Include="src\MainWindow.xaml"><Generator>MSBuild:Compile</Generator><SubType>Designer</SubType></Page>
     <Compile Include="src\*.cs" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(IsolatedTest)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <OutputPath>build\isolated\bin\</OutputPath>
+    <IntermediateOutputPath>build\isolated\obj\</IntermediateOutputPath>
+    <AssemblyName>ZhiMo.Isolated</AssemblyName>
+    <StartupObject>ZhiMo.MainWindow</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsolatedTest)' == 'true'">
+    <Compile Remove="src\Program.cs;src\Desktop.cs"/>
+    <Compile Include="tests\isolated\*.cs;tests\PadReplay.cs;tests\Phrases.cs"/>
+  </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

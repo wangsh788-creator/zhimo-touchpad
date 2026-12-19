@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -45,6 +46,16 @@ namespace ZhiMo
         internal static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")]
         internal static extern bool GetCursorPos(out Position p);
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr hwnd, ref Position p);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hwnd, out Bounds bounds);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr hwnd);
         [DllImport("user32.dll")]
         internal static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")]
@@ -93,6 +104,36 @@ namespace ZhiMo
             return thread != 0 && GetGUIThreadInfo(thread, ref info) ? info.Focus : IntPtr.Zero;
         }
 
+        internal static bool Writable(IntPtr focus)
+        {
+            if (focus == IntPtr.Zero || !IsWindowEnabled(focus) || !IsWindowVisible(focus)) return false;
+            var name = new StringBuilder(256);
+            if (GetClassName(focus, name, name.Capacity) == 0) return false;
+            string kind = name.ToString().ToUpperInvariant();
+            if (kind == "PROGMAN" || kind == "WORKERW" || kind == "SHELL_TRAYWND" ||
+                kind == "SHELL_SECONDARYTRAYWND" || kind == "#32768") return false;
+            if (kind == "EDIT" || kind.StartsWith("RICHEDIT") || kind.StartsWith("WINDOWSFORMS10.EDIT.") ||
+                kind.StartsWith("WINDOWSFORMS10.RICHEDIT"))
+                return (GetWindowLong(focus, -16) & (0x20 | 0x800)) == 0; // ES_PASSWORD, ES_READONLY
+            return true;
+        }
+
+        internal static Position? LocateInput(uint thread, IntPtr focus)
+        {
+            var info = new GuiThread { Size = (uint)Marshal.SizeOf(typeof(GuiThread)) };
+            if (GetGUIThreadInfo(thread, ref info) && info.Caret != IntPtr.Zero)
+            {
+                var point = new Position { X = info.Rect.Left, Y = (info.Rect.Bottom + info.Rect.Top)/2 };
+                if (ClientToScreen(info.Caret, ref point)) return point;
+            }
+            if (!GetWindowRect(focus, out var bounds)) return null;
+            if (GetCursorPos(out var cursor) && cursor.X >= bounds.Left && cursor.X < bounds.Right &&
+                cursor.Y >= bounds.Top && cursor.Y < bounds.Bottom) return cursor;
+            return new Position { X = (bounds.Left + bounds.Right)/2, Y = (bounds.Top + bounds.Bottom)/2 };
+        }
+
+        internal static bool PointerDown => (GetAsyncKeyState(1) & 0x8000) != 0;
+
         internal static bool ModifiersDown()
         {
             foreach (int key in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x0D })
@@ -119,10 +160,12 @@ namespace ZhiMo
         internal readonly IntPtr Window, Focus;
         internal readonly uint ProcessId, Thread;
         internal readonly string App;
+        internal readonly Desktop.Position? Anchor;
 
         private Target(IntPtr window, IntPtr focus, uint pid, uint thread)
         {
             Window = window; Focus = focus; ProcessId = pid; Thread = thread;
+            Anchor = Desktop.LocateInput(thread, focus);
             try { using (var process = Process.GetProcessById((int)pid)) App = process.ProcessName; }
             catch { App = "原窗口"; }
         }
@@ -133,7 +176,7 @@ namespace ZhiMo
             if (hwnd == IntPtr.Zero || hwnd == own || hwnd == Desktop.GetShellWindow()) return null;
             var thread = Desktop.GetWindowThreadProcessId(hwnd, out var pid);
             var focus = Desktop.FocusOf(thread);
-            if (thread == 0 || pid == 0 || focus == IntPtr.Zero) return null;
+            if (thread == 0 || pid == 0 || !Desktop.Writable(focus) || Desktop.GetForegroundWindow() != hwnd) return null;
             return new Target(hwnd, focus, pid, thread);
         }
 
@@ -141,7 +184,7 @@ namespace ZhiMo
         {
             return Desktop.IsWindow(Window) && Desktop.IsWindowVisible(Window) && !Desktop.IsIconic(Window)
                 && Desktop.GetWindowThreadProcessId(Window, out var pid) == Thread && pid == ProcessId
-                && Desktop.IsWindow(Focus);
+                && Desktop.IsWindow(Focus) && Desktop.Writable(Focus);
         }
 
         internal bool IsCurrent()
