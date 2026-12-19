@@ -89,8 +89,7 @@
       </StackPanel>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
        <Button x:Name="HomeButton" Style="{StaticResource Icon}" Content="&#xE80F;" ToolTip="使用说明" AutomationProperties.Name="使用说明" Click="GoHome" Visibility="Collapsed"/>
-       <Button Style="{StaticResource Icon}" Content="&#xE921;" Click="Minimize" ToolTip="收至托盘" AutomationProperties.Name="收至托盘"/>
-       <Button Style="{StaticResource Icon}" Content="&#xE8BB;" Click="ExitApp" ToolTip="退出指墨" AutomationProperties.Name="退出指墨"/>
+       <Button x:Name="CloseToTray" Style="{StaticResource Icon}" Content="&#xE8BB;" Click="Minimize" ToolTip="收至托盘，快捷键仍可用" AutomationProperties.Name="关闭窗口并收至托盘"/>
       </StackPanel>
      </Grid>
      <StackPanel x:Name="Home" Margin="22,0,22,0">
@@ -122,8 +121,16 @@
        <Button x:Name="Practice" Height="40" BorderThickness="1" Background="White" Content="先试写" Click="TryWriting" FontSize="14"/>
        <Button Grid.Column="2" Style="{StaticResource Action}" Content="收至托盘" Click="Minimize" ToolTip="收起后，快捷键仍然可用"/>
       </Grid>
-      <Border BorderThickness="0,1,0,0" BorderBrush="#E2E7E1" Padding="0,12,0,15">
+      <Grid Margin="2,0,0,11">
+       <CheckBox x:Name="RunOnLogin" Content="登录后自动运行" VerticalAlignment="Center" VerticalContentAlignment="Center"
+        Foreground="{StaticResource Dark}" Cursor="Hand" Click="ToggleLogin"
+        ToolTip="登录 Windows 后在托盘待命，不弹出主窗口"/>
+       <TextBlock Style="{StaticResource Small}" Text="点 × 收起，快捷键仍可用" HorizontalAlignment="Right"/>
+      </Grid>
+      <Border BorderThickness="0,1,0,0" BorderBrush="#E2E7E1" Padding="0,9,0,10">
        <DockPanel>
+        <Button x:Name="Quit" Content="退出程序" Click="ExitApp" DockPanel.Dock="Right" Padding="7,5"
+         Foreground="{StaticResource Mute}" FontSize="12" ToolTip="退出后，快捷键将停止工作"/>
         <Ellipse x:Name="StatusLight" Fill="#428367" Height="7" Width="7" Margin="2,0,8,0" VerticalAlignment="Center"/>
         <TextBlock x:Name="HomeStatus" Style="{StaticResource Small}" TextWrapping="Wrap" Text="正在检查触控板和中文识别器…"/>
        </DockPanel>

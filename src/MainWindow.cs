@@ -83,6 +83,17 @@ namespace ZhiMo
             RenderHome();
         }
 
+        internal void StartInTray()
+        {
+            // A hidden WPF Window has no HWND until this point. Register the hotkey
+            // and create the notification icon before the first call to Show().
+            new WindowInteropHelper(this).EnsureHandle();
+            if (tray != null && hotkey != Desktop.DefaultHotkey)
+                tray.ShowBalloonTip(6000, "指墨", hotkey == null ?
+                    "快捷键被占用。点击托盘图标打开指墨。" : "默认快捷键被占用，请改按 " + hotkey + "。",
+                    Forms.ToolTipIcon.Info);
+        }
+
         private void InitializeHandle()
         {
             hwnd = new WindowInteropHelper(this).Handle;
@@ -90,20 +101,50 @@ namespace ZhiMo
             source.AddHook(WndProc);
             initialized = true;
             if (testing)
-                hotkey = "Ctrl + Alt + H";
+                hotkey = Desktop.DefaultHotkey;
             else
             {
                 hotkey = Desktop.Bind(hwnd);
+                RefreshLogin();
                 icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
                 menu = new Forms.ContextMenuStrip();
                 menu.Items.Add("打开指墨", null, (_, __) => Restore());
-                menu.Items.Add("退出", null, (_, __) => Close());
+                menu.Items.Add("退出程序", null, (_, __) => Close());
                 tray = new Forms.NotifyIcon {
                     Icon = icon, Text = "指墨 · " + (hotkey ?? "触控板手写"), ContextMenuStrip = menu, Visible = true
                 };
                 tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Restore(); };
             }
             RenderHome();
+        }
+
+        private void RefreshLogin()
+        {
+            try
+            {
+                RunOnLogin.IsChecked = LoginStartup.IsEnabled();
+                RunOnLogin.IsEnabled = true;
+                RunOnLogin.ToolTip = "登录 Windows 后在托盘待命，不弹出主窗口";
+            }
+            catch (Exception ex)
+            {
+                RunOnLogin.IsChecked = false;
+                RunOnLogin.IsEnabled = false;
+                ToolTipService.SetShowOnDisabled(RunOnLogin, true);
+                RunOnLogin.ToolTip = ex.Message;
+            }
+        }
+
+        private void ToggleLogin(object sender, RoutedEventArgs e)
+        {
+            if (testing) { RunOnLogin.IsChecked = false; return; }
+            try { LoginStartup.SetEnabled(RunOnLogin.IsChecked == true); }
+            catch (Exception ex)
+            {
+                RefreshLogin();
+                MessageBox.Show(this, "无法修改登录启动设置。\n" + ex.Message, "指墨",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void RefreshPads()
@@ -171,7 +212,7 @@ namespace ZhiMo
         private void Restore()
         {
             if (sending || cleaned) return;
-            if (!writing) { RefreshPads(); RenderHome(); }
+            if (!writing) { if (!testing) RefreshLogin(); RefreshPads(); RenderHome(); }
             BringForward();
         }
 
@@ -306,7 +347,7 @@ namespace ZhiMo
         private void RenderHome()
         {
             Shortcut.Children.Clear();
-            var keys = (hotkey ?? (initialized ? "快捷键被占用" : "Ctrl + Alt + H")).Split('+');
+            var keys = (hotkey ?? (initialized ? "快捷键被占用" : Desktop.DefaultHotkey)).Split('+');
             foreach (var key in keys)
             {
                 if (Shortcut.Children.Count != 0)

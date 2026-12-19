@@ -113,6 +113,15 @@ internal static class SystemTests
                 replay.Write(PadReplay.Zhong, main.ProcessPacket);
                 Press(Key.Space);
                 await Until(() => main.BufferText.Text == "中", "space selects top candidate pending recognition");
+                main.CloseToTray.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!main.IsVisible && Desktop.IsWindow(hwnd) && main.BufferText.Text == "中" && !File.Exists(path),
+                    "close writer keeps draft private and hotkey window alive");
+                Desktop.SetForegroundWindow(editor);
+                await Until(() => target.IsCurrent(), "return focus to own editor");
+                Desktop.PostMessage(hwnd, 0x0312, new IntPtr(Desktop.HotkeyId), IntPtr.Zero);
+                await Until(() => main.IsActive && main.Writer.IsVisible, "hotkey after closing writer");
+                Check(main.TitleText.Text.Contains("ZhiMo.Tests") && main.BufferText.Text == "中",
+                    "hotkey recaptures editor and resumes the draft");
                 replay.Write(PadReplay.Ri, main.ProcessPacket);
                 await Until(() => main.CandidateStrip.IsVisible, "second character");
                 Screenshot("compose");
@@ -247,10 +256,13 @@ internal static class SystemTests
         try
         {
             main = new MainWindow(true) { Title = "指墨 · 窗口集成测试" };
+            main.StartInTray();
+            hwnd = new WindowInteropHelper(main).Handle;
+            Check(hwnd != IntPtr.Zero && Desktop.IsWindow(hwnd) && !Desktop.IsWindowVisible(hwnd) && !main.IsVisible,
+                "tray launch creates a hidden window before first show");
             main.TitleText.Text = "点击窗口开始测试";
             main.Practice.IsHitTestVisible = false;
             main.Show();
-            hwnd = new WindowInteropHelper(main).Handle;
             main.Activate();
             await Until(() => main.IsActive && Desktop.GetForegroundWindow()==hwnd, "test surface foreground", 60000);
             main.TitleText.Text = "触控板手写";
@@ -261,7 +273,13 @@ internal static class SystemTests
             Screenshot("home");
             var key = Desktop.Bind(hwnd);
             Check(key != null, "available system hotkey: " + key);
-            Desktop.UnregisterHotKey(hwnd, Desktop.HotkeyId);
+            main.CloseToTray.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!main.IsVisible && Desktop.IsWindow(hwnd) && !Desktop.IsWindowVisible(hwnd),
+                "title bar close keeps the same hotkey window alive");
+            Check(Desktop.UnregisterHotKey(hwnd, Desktop.HotkeyId), "hotkey remains registered while hidden");
+            Desktop.PostMessage(hwnd, Desktop.ShowHome, IntPtr.Zero, IntPtr.Zero);
+            await Until(() => main.IsActive && main.Home.IsVisible, "restore hidden home on second launch");
+            Check(hwnd == new WindowInteropHelper(main).Handle, "restoring keeps the hotkey handle");
             main.StartSession(null, true);
             await Until(() => main.IsActive && main.Writer.IsVisible, "active handwriting window");
             await Task.Delay(190);
@@ -313,6 +331,9 @@ internal static class SystemTests
             Press(Key.Escape);
             Check(!main.IsVisible, "Esc on home hides to tray");
             await ExternalWrite();
+            main.Quit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!Desktop.IsWindow(hwnd), "explicit quit releases the hotkey window");
+            main = null;
         }
         finally
         {

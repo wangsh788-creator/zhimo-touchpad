@@ -9,6 +9,7 @@ namespace ZhiMo
     internal static class Desktop
     {
         internal const int HotkeyId = 0x5A48;
+        internal const string DefaultHotkey = "Ctrl + Alt + H";
         internal static readonly int ShowHome = RegisterWindowMessage("ZhiMo.Activate.v1.07D6E0F8");
 
         [StructLayout(LayoutKind.Sequential)]
@@ -80,7 +81,7 @@ namespace ZhiMo
         internal static string Bind(IntPtr window)
         {
             const uint noRepeat = 0x4000;
-            if (RegisterHotKey(window, HotkeyId, noRepeat | 3, 'H')) return "Ctrl + Alt + H";
+            if (RegisterHotKey(window, HotkeyId, noRepeat | 3, 'H')) return DefaultHotkey;
             if (RegisterHotKey(window, HotkeyId, noRepeat | 3, 'J')) return "Ctrl + Alt + J";
             if (RegisterHotKey(window, HotkeyId, noRepeat | 6, 0x78)) return "Ctrl + Shift + F9";
             return null;
